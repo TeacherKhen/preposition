@@ -61,6 +61,42 @@
 #lessonPage #lessonSentence{display:none!important;}
 @media(max-height:600px){#lessonPage .lesson-picture-wrap{inset:6vh 0 16vh!important}#lessonPage .lesson-object-tray{height:13vh;min-height:50px;bottom:1vh}}
 </style>
+
+<style id="premium-style-free-object-playground">
+/* Match the Premium object playground's visible-pixel selection and controls. */
+#objectPage .playground{touch-action:none;overscroll-behavior:contain}
+#objectPage .playground,
+#objectPage .playground *{
+ -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+}
+#objectPage .movable{pointer-events:none;overflow:visible;touch-action:none}
+#objectPage .movable.selected{outline:none!important;border-radius:0!important}
+#objectPage .movable.selected img{
+ filter:drop-shadow(0 0 2px #f4b900) drop-shadow(0 0 1px #f4b900);
+}
+#objectPage .movable .resize-handle{
+ left:var(--alpha-right,100%);right:auto;
+ top:var(--alpha-bottom,100%);bottom:auto;
+ transform:translate(-50%,-50%);pointer-events:auto;z-index:60;
+ width:20px;height:20px;cursor:nwse-resize;
+}
+#objectPage .movable .object-actions{
+ top:calc(var(--alpha-top,0%) - 30px);
+ left:var(--alpha-right,100%);right:auto;
+ transform:translateX(-100%);pointer-events:auto;z-index:70;
+}
+#objectPage .movable .object-actions button{pointer-events:auto;touch-action:manipulation}
+#objectPage .gallery-item span{text-transform:none!important}
+#objectPage .object-toolbar .tool-btn{min-height:40px}
+#objectPage .object-toolbar .tool-btn:focus-visible,
+#objectPage .nav-btn:focus-visible{outline:3px solid #ffdc35;outline-offset:3px}
+@media(max-width:760px){
+ #objectPage .object-toolbar{padding-bottom:max(3px,env(safe-area-inset-bottom))}
+ #objectPage .movable .object-actions button{width:30px;height:30px}
+ #objectPage .movable .resize-handle{width:23px;height:23px}
+}
+</style>
+
 </head><body>
 <section id="titlePage" class="page active"><img id="titleArt" alt="Preposition Adventure title screen"><button id="startOverlay" aria-label="Start Learning" title="Start Learning"></button></section>
 <section id="boardPage" class="page"><img class="classroom-bg" id="boardBg" alt=""/><div class="board-shell"><div class="topbar"><div class="heading">PREPOSITIONS</div><div class="nav"><button class="nav-btn" onclick="goTitle()">⌂ HOME</button><button class="nav-btn" onclick="toggleFullscreen()">⛶ FULL SCREEN</button><button class="nav-btn" onclick="goObjects()">NEXT: OBJECTS →</button></div></div><div class="cards-grid" id="cardsGrid"></div><div class="board-object-strip"><div class="strip-title">MEET THE CLASSROOM OBJECTS</div><div class="object-row" id="boardObjects"></div></div></div></section>
@@ -142,7 +178,10 @@ function addObject(name){
  front.addEventListener('pointerdown',e=>e.stopPropagation());front.addEventListener('click',e=>{e.stopPropagation();el.style.zIndex=++z;selectObject(el,false);});
  const back=document.createElement('button');back.type='button';back.title='Send to back';back.setAttribute('aria-label','Send to back');back.textContent='↓';
  back.addEventListener('pointerdown',e=>e.stopPropagation());back.addEventListener('click',e=>{e.stopPropagation();const others=[...stage.querySelectorAll('.movable')].filter(x=>x!==el);const lowest=others.length?Math.min(...others.map(x=>Number(x.style.zIndex)||1)):1;el.style.zIndex=Math.max(1,lowest-1);selectObject(el,false);});
- actions.append(front,back,del);el.append(im,h,actions);stage.append(el);attachMove(el);selectObject(el);
+ actions.append(front,back,del);el.append(im,h,actions);stage.append(el);
+ cachePlaceObjectAlpha(el);
+ setupPlaygroundAlphaInteraction(stage);
+ selectObject(el);
 }
 function selectObject(el){
  // Selection only controls the highlight and action buttons. Layer order changes
@@ -186,6 +225,110 @@ function resizeDrawingCanvas(){
  if(old.width&&old.height)ctx.drawImage(old,0,0,old.width,old.height,0,0,r.width,r.height);
  drawingCanvasContext=ctx;
 }
+
+// Alpha-aware object selection and independent multi-touch playground controls.
+// Each finger/stylus keeps its own pointer state, so separate objects can be
+// moved or resized at the same time on interactive displays.
+const playgroundPointerStates=new WeakMap();
+
+function cachePlaceObjectAlpha(el){
+ const img=el.querySelector('img');if(!img)return;
+ const build=()=>{
+  try{
+   const w=128,h=128,canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+   const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,w,h);
+   const pixels=ctx.getImageData(0,0,w,h).data;let minX=w,minY=h,maxX=-1,maxY=-1;
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    if(pixels[(y*w+x)*4+3]>18){if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}
+   }
+   if(maxX<0){el._placeAlpha=null;return;}
+   el._placeAlpha={w,h,pixels,minX,minY,maxX,maxY};
+   const box=img.getBoundingClientRect();
+   const naturalRatio=img.naturalWidth/(img.naturalHeight||1);
+   let drawW=box.width,drawH=box.height,offsetX=0,offsetY=0;
+   if(naturalRatio>box.width/box.height){drawH=box.width/naturalRatio;offsetY=(box.height-drawH)/2;}
+   else{drawW=box.height*naturalRatio;offsetX=(box.width-drawW)/2;}
+   const left=(offsetX+drawW*minX/w)/box.width*100;
+   const top=(offsetY+drawH*minY/h)/box.height*100;
+   const right=(offsetX+drawW*(maxX+1)/w)/box.width*100;
+   const bottom=(offsetY+drawH*(maxY+1)/h)/box.height*100;
+   el.style.setProperty('--alpha-left',left+'%');el.style.setProperty('--alpha-top',top+'%');
+   el.style.setProperty('--alpha-right',right+'%');el.style.setProperty('--alpha-bottom',bottom+'%');
+  }catch(err){
+   // Keep the object usable with its normal image bounds if pixel reads are blocked.
+   el._placeAlpha=null;
+  }
+ };
+ if(img.complete&&img.naturalWidth)build();else img.addEventListener('load',build,{once:true});
+}
+
+function placeObjectContainsPoint(el,clientX,clientY){
+ const img=el.querySelector('img'),a=el._placeAlpha;
+ if(!img||!a)return true;
+ const r=img.getBoundingClientRect();
+ const ratio=img.naturalWidth/(img.naturalHeight||1);
+ let dw=r.width,dh=r.height,ox=0,oy=0;
+ if(ratio>r.width/r.height){dh=r.width/ratio;oy=(r.height-dh)/2;}
+ else{dw=r.height*ratio;ox=(r.width-dw)/2;}
+ const x=clientX-r.left-ox,y=clientY-r.top-oy;
+ if(x<0||y<0||x>=dw||y>=dh)return false;
+ const px=Math.max(0,Math.min(a.w-1,Math.floor(x/dw*a.w)));
+ const py=Math.max(0,Math.min(a.h-1,Math.floor(y/dh*a.h)));
+ return a.pixels[(py*a.w+px)*4+3]>18;
+}
+
+function findPlaygroundObjectAt(stage,clientX,clientY){
+ return [...stage.querySelectorAll('.movable')]
+  .sort((a,b)=>(Number(b.style.zIndex)||0)-(Number(a.style.zIndex)||0))
+  .find(el=>el.isConnected&&placeObjectContainsPoint(el,clientX,clientY))||null;
+}
+
+function setupPlaygroundAlphaInteraction(stage){
+ if(!stage||playgroundPointerStates.has(stage))return;
+ const activePointers=new Map();
+ playgroundPointerStates.set(stage,activePointers);
+
+ stage.addEventListener('pointerdown',e=>{
+  if(penMode||e.target.closest('.object-actions'))return;
+  const handle=e.target.closest('.resize-handle');
+  const el=handle?handle.closest('.movable'):findPlaygroundObjectAt(stage,e.clientX,e.clientY);
+  if(!el||!stage.contains(el)){selectObject(null);return;}
+  if(e.cancelable)e.preventDefault();
+  selectObject(el);
+  const rect=stage.getBoundingClientRect(),box=el.getBoundingClientRect();
+  activePointers.set(e.pointerId,{
+   el,startX:e.clientX,startY:e.clientY,
+   left:parseFloat(el.style.left)||50,top:parseFloat(el.style.top)||50,
+   width:box.width,rect,resize:!!handle
+  });
+  try{stage.setPointerCapture(e.pointerId)}catch(err){}
+ },{passive:false});
+
+ stage.addEventListener('pointermove',e=>{
+  const state=activePointers.get(e.pointerId);if(!state)return;
+  if(e.cancelable)e.preventDefault();
+  const {el,rect}=state;
+  if(!el.isConnected){activePointers.delete(e.pointerId);return;}
+  const dx=e.clientX-state.startX,dy=e.clientY-state.startY;
+  if(state.resize){
+   const size=Math.max(35,Math.min(rect.width*.4,state.width+Math.max(dx,dy)));
+   el.style.width=size+'px';el.style.height=size+'px';
+  }else{
+   el.style.left=Math.max(5,Math.min(95,state.left+dx/Math.max(1,rect.width)*100))+'%';
+   el.style.top=Math.max(7,Math.min(93,state.top+dy/Math.max(1,rect.height)*100))+'%';
+  }
+ },{passive:false});
+
+ const finish=e=>{
+  if(!activePointers.has(e.pointerId))return;
+  activePointers.delete(e.pointerId);
+  try{if(stage.hasPointerCapture(e.pointerId))stage.releasePointerCapture(e.pointerId)}catch(err){}
+ };
+ stage.addEventListener('pointerup',finish);
+ stage.addEventListener('pointercancel',finish);
+ stage.addEventListener('lostpointercapture',e=>activePointers.delete(e.pointerId));
+}
+
 function setupCanvas(){
  const c=$('drawCanvas'),stage=$('playground');let drawing=false,last=null;
  resizeDrawingCanvas();
